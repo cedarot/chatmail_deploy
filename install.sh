@@ -26,6 +26,8 @@ USE_DAOCLOUD=${USE_DAOCLOUD:-true}
 NOTIFICATION_GATEWAY=${NOTIFICATION_GATEWAY:-false}
 NOTIFICATION_SNI_WORKAROUND=${NOTIFICATION_SNI_WORKAROUND:-false}
 NOTIFICATION_GATEWAY_IMAGE=${NOTIFICATION_GATEWAY_IMAGE:-}
+INACTIVE_USER_DAYS_EXPLICIT=${INACTIVE_USER_DAYS+x}
+INACTIVE_USER_DAYS=${INACTIVE_USER_DAYS-365}
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -47,6 +49,9 @@ Other options:
       --acme-email EMAIL    ACME contact address when no external cert is given
       --install-dir DIR     Installation directory (default: $DEFAULT_INSTALL_DIR)
       --image IMAGE         Container image (default: $DEFAULT_IMAGE)
+      --inactive-user-days DAYS
+                            Delete accounts after this many days without login
+                            (default: 365; range: 1..999999999)
       --no-daocloud         Disable DaoCloud mirror configuration
       --disable-ipv6        Configure Chatmail without IPv6
       --no-start            Prepare files and pull the image without starting
@@ -75,6 +80,7 @@ while (($#)); do
     --acme-email) ACME_EMAIL=${2:?missing value for $1}; shift 2 ;;
     --install-dir) INSTALL_DIR=${2:?missing value for $1}; shift 2 ;;
     --image) CHATMAIL_IMAGE=${2:?missing value for $1}; shift 2 ;;
+    --inactive-user-days) INACTIVE_USER_DAYS=${2:?missing value for $1}; INACTIVE_USER_DAYS_EXPLICIT=x; shift 2 ;;
     --no-daocloud) USE_DAOCLOUD=false; shift ;;
     --cert) CERT_FILE=${2:?missing value for $1}; shift 2 ;;
     --key) KEY_FILE=${2:?missing value for $1}; shift 2 ;;
@@ -90,7 +96,9 @@ while (($#)); do
   esac
 done
 
+[[ $INACTIVE_USER_DAYS =~ ^[1-9][0-9]{0,8}$ ]] || die "--inactive-user-days / INACTIVE_USER_DAYS must be an integer between 1 and 999999999"
 [[ $EUID -eq 0 ]] || die "run this script as root"
+[[ -r $SCRIPT_DIR/account_retention.py ]] || die "account_retention.py is required; use a complete checkout of this repository"
 [[ -n $MAIL_DOMAIN ]] || { usage >&2; die "--domain is required"; }
 [[ $MAIL_DOMAIN =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "invalid domain: $MAIL_DOMAIN"
 [[ $MAIL_DOMAIN == *.* ]] || die "MAIL_DOMAIN must be a fully qualified domain"
@@ -172,26 +180,27 @@ install_docker_rpm() {
 ensure_tools() {
   local missing=()
   local tool
-  for tool in curl openssl unzip jq ss; do
+  for tool in curl openssl unzip jq ss python3; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
   if ((${#missing[@]})); then
     if command -v apt-get >/dev/null 2>&1; then
       apt-get update
-      DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl openssl unzip jq iproute2
+      DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl openssl unzip jq iproute2 python3
     elif command -v dnf >/dev/null 2>&1; then
-      dnf install -y ca-certificates curl openssl unzip jq iproute
+      dnf install -y ca-certificates curl openssl unzip jq iproute python3
     elif command -v yum >/dev/null 2>&1; then
-      yum install -y ca-certificates curl openssl unzip jq iproute
+      yum install -y ca-certificates curl openssl unzip jq iproute python3
     else
       die "cannot install required commands: ${missing[*]}"
     fi
     missing=()
-    for tool in curl openssl unzip jq ss; do
+    for tool in curl openssl unzip jq ss python3; do
       command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     ((${#missing[@]} == 0)) || die "required commands are still missing: ${missing[*]}"
   fi
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Python 3.9+ is required for configuration maintenance"
 }
 
 ensure_notification_tools() {
@@ -318,8 +327,11 @@ prepare_certificate() {
 
 generate_chatmail_config() {
   local config=$INSTALL_DIR/config/chatmail.ini
+  local -a retention_args=(--config "$config" --days "$INACTIVE_USER_DAYS")
+  [[ -n $INACTIVE_USER_DAYS_EXPLICIT ]] || retention_args+=(--preserve-existing)
   if [[ -s $config ]]; then
     log "Keeping existing $config"
+    python3 "$SCRIPT_DIR/account_retention.py" configure "${retention_args[@]}"
     return
   fi
 
@@ -330,6 +342,7 @@ generate_chatmail_config() {
     "$CHATMAIL_IMAGE" init --config /config/chatmail.ini "$MAIL_DOMAIN"
 
   [[ -s $config ]] || die "the image did not generate $config"
+  python3 "$SCRIPT_DIR/account_retention.py" configure --config "$config" --days "$INACTIVE_USER_DAYS"
   if [[ $DISABLE_IPV6 == true ]]; then
     sed -i 's/^disable_ipv6 = False/disable_ipv6 = True/' "$config"
   fi

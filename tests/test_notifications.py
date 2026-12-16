@@ -385,6 +385,27 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual((self.base / "notification_gateway.py").read_text(), "user file")
 
 
+class InstallerIntegrationTests(unittest.TestCase):
+    def test_mock_forwards_gateway_and_retention_options_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mock = root / "mock_install.sh"
+            shutil.copyfile(gateway.HERE / "mock_install.sh", mock)
+            mock.chmod(0o755)
+            installer = root / "install.sh"
+            installer.write_text("#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n")
+            installer.chmod(0o755)
+            completed = subprocess.run(
+                [str(mock), "--ip", "192.168.10.20", "--notification-gateway",
+                 "--notification-sni-workaround", "--notification-gateway-image", "nginx:fixture",
+                 "--inactive-user-days", "730"], capture_output=True, text=True, check=True)
+            args = json.loads(completed.stdout.splitlines()[-1])
+            self.assertIn("--notification-gateway", args)
+            self.assertIn("--notification-sni-workaround", args)
+            self.assertEqual(args[args.index("--notification-gateway-image") + 1], "nginx:fixture")
+            self.assertEqual(args[args.index("--inactive-user-days") + 1], "730")
+
+
 class NativeConfigurationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd verifier is unavailable")
     def test_generated_units_parse_with_space_dollar_and_percent_in_path(self):

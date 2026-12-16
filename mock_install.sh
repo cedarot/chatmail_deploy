@@ -19,6 +19,8 @@ ALLOW_PUBLIC_IP=false
 NOTIFICATION_GATEWAY=${NOTIFICATION_GATEWAY:-false}
 NOTIFICATION_SNI_WORKAROUND=${NOTIFICATION_SNI_WORKAROUND:-false}
 NOTIFICATION_GATEWAY_IMAGE=${NOTIFICATION_GATEWAY_IMAGE:-}
+INACTIVE_USER_DAYS_EXPLICIT=${INACTIVE_USER_DAYS+x}
+INACTIVE_USER_DAYS=${INACTIVE_USER_DAYS-365}
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -35,6 +37,8 @@ Options:
       --ip IPV4             Private IPv4 address used as the Chatmail identity
       --install-dir DIR     Installation directory (default: /srv/chatmail-relay)
       --image IMAGE         Container image (default: $CHATMAIL_IMAGE)
+      --inactive-user-days DAYS
+                            Account retention without login (default: 365 days)
       --no-daocloud         Disable DaoCloud image acceleration
       --no-start            Prepare and pull without starting Chatmail
       --no-extract          Do not save the generated nginx configuration
@@ -96,6 +100,7 @@ while (($#)); do
     --ip) MOCK_IP=${2:?missing value for $1}; shift 2 ;;
     --install-dir) INSTALL_DIR=${2:?missing value for $1}; shift 2 ;;
     --image) CHATMAIL_IMAGE=${2:?missing value for $1}; shift 2 ;;
+    --inactive-user-days) INACTIVE_USER_DAYS=${2:?missing value for $1}; INACTIVE_USER_DAYS_EXPLICIT=x; shift 2 ;;
     --no-daocloud) USE_DAOCLOUD=false; shift ;;
     --no-start) START_SERVICES=false; shift ;;
     --no-extract) EXTRACT_CONFIGS=false; shift ;;
@@ -111,6 +116,7 @@ while (($#)); do
   esac
 done
 
+[[ $INACTIVE_USER_DAYS =~ ^[1-9][0-9]{0,8}$ ]] || die "--inactive-user-days / INACTIVE_USER_DAYS must be an integer between 1 and 999999999"
 [[ -x $INSTALLER ]] || die "installer is missing or not executable: $INSTALLER"
 
 if [[ -z $MOCK_IP ]]; then
@@ -134,6 +140,7 @@ installer_args=(
 [[ $NOTIFICATION_GATEWAY != true ]] || installer_args+=(--notification-gateway)
 [[ $NOTIFICATION_SNI_WORKAROUND != true ]] || installer_args+=(--notification-sni-workaround)
 [[ -z $NOTIFICATION_GATEWAY_IMAGE ]] || installer_args+=(--notification-gateway-image "$NOTIFICATION_GATEWAY_IMAGE")
+[[ -z $INACTIVE_USER_DAYS_EXPLICIT ]] || installer_args+=(--inactive-user-days "$INACTIVE_USER_DAYS")
 
 cat <<EOF
 Starting experimental Chatmail IP-only deployment:
