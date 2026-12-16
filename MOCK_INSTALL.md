@@ -226,6 +226,15 @@ certificate verify failed
 
 ## 8. 更新和重启
 
+新部署的未登录账号保留期默认 365 天，可通过 `--inactive-user-days 730` 或 `INACTIVE_USER_DAYS=730` 调整。已有运行中的部署使用独立命令同步保留期：
+
+```bash
+sudo python3 account_retention.py audit
+sudo python3 account_retention.py set --days 365
+```
+
+该命令在 Docker 所在的 Linux 主机上执行，支持默认 `config/chatmail.ini` 和旧版根目录 `chatmail.ini` 布局。配置、备份和回滚说明见[账号保留期维护](./docs/retention.md)。
+
 拉取新镜像并重建容器：
 
 ```bash
