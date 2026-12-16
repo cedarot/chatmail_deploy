@@ -19,6 +19,7 @@
 - 支持 DaoCloud Docker Hub 与 GHCR 镜像加速
 - 创建宿主机持久化数据目录
 - 自动生成并挂载 `chatmail.ini`
+- 新部署默认保留未登录账号 365 天，支持独立审计和同步已有部署的保留期
 - 支持 Nginx 证书 ZIP 或独立 PEM/KEY 文件
 - 校验证书有效期、域名覆盖和公私钥匹配
 - 支持无域名、无 DNS、无证书的 IPv4-only 测试部署
@@ -45,7 +46,9 @@ chatmail_deploy/
 ├── README.md
 ├── MOCK_INSTALL.md
 ├── docs/
-│   └── installation.md
+│   ├── installation.md
+│   └── retention.md
+├── account_retention.py
 ├── install.sh
 └── mock_install.sh
 ```
@@ -56,11 +59,14 @@ chatmail_deploy/
 | `mock_install.sh` | 内网 IPv4-only 测试部署脚本 |
 | `MOCK_INSTALL.md` | Mock/IP-only 完整使用文档 |
 | `docs/installation.md` | Delta Chat 客户端跨平台安装指南 |
+| `account_retention.py` | 账号保留期配置、审计、同步和回滚 |
+| `docs/retention.md` | 账号生命周期、配置更新和退信排查 |
 
 ## 前置要求
 
 - 新服务器或专用于 Chatmail 的服务器
 - `root` 权限，或者能够使用 `sudo`
+- Python 3.9+（安装器尝试安装 `python3`；旧发行版需先准备满足版本要求的 Python）
 - 服务器能够访问系统软件源和容器镜像仓库
 - 正式模式需要域名及对应 DNS 记录
 - Mock 模式只需要一个稳定且客户端可以访问的 IPv4 地址
@@ -139,6 +145,8 @@ sudo ./install.sh \
 --acme-email EMAIL    ACME 联系邮箱
 --install-dir DIR     安装目录，默认 /srv/chatmail-relay
 --image IMAGE         自定义 Chatmail 镜像
+--inactive-user-days DAYS
+                     未登录账号保留期，新部署默认 365 天
 --disable-ipv6        禁用 IPv6
 --no-daocloud         禁用 DaoCloud 加速
 --no-start            只准备文件和镜像，不启动服务
@@ -150,6 +158,27 @@ sudo ./install.sh \
 ```bash
 ./install.sh --help
 ```
+
+### 账号保留期
+
+新部署会显式写入 `delete_inactive_users_after = 365`。自定义天数可使用参数或环境变量：
+
+```bash
+sudo ./install.sh --domain chat.example.org --inactive-user-days 730
+sudo env INACTIVE_USER_DAYS=730 ./install.sh --domain chat.example.org
+```
+
+`mock_install.sh` 支持相同参数和环境变量。天数范围为 `1..999999999`。已有配置中的显式值会保留，除非指定覆盖值。
+
+已有运行中的服务应使用独立维护入口：
+
+```bash
+sudo python3 account_retention.py audit
+sudo python3 account_retention.py set --days 365
+sudo python3 account_retention.py audit
+```
+
+工具会发现实际挂载源、容器当前挂载文件和清理任务配置，备份并同步三者，验证失败时回滚。详细行为、退出码和回滚命令见[账号保留期维护](./docs/retention.md)。
 
 ## Mock/IP-only 部署
 
@@ -275,6 +304,8 @@ curl -kI https://192.168.10.20/
 ```
 
 ## 更新
+
+账号保留期配置更新请使用上面的独立命令；仅编辑宿主机文件或重启容器，不能证明清理任务已读取新值。维护工具会核验实际生效值。
 
 ```bash
 cd /srv/chatmail-relay

@@ -16,6 +16,8 @@ USE_DAOCLOUD=${USE_DAOCLOUD:-true}
 START_SERVICES=${START_SERVICES:-true}
 EXTRACT_CONFIGS=${EXTRACT_CONFIGS:-true}
 ALLOW_PUBLIC_IP=false
+INACTIVE_USER_DAYS_EXPLICIT=${INACTIVE_USER_DAYS+x}
+INACTIVE_USER_DAYS=${INACTIVE_USER_DAYS-365}
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -32,6 +34,8 @@ Options:
       --ip IPV4             Private IPv4 address used as the Chatmail identity
       --install-dir DIR     Installation directory (default: /srv/chatmail-relay)
       --image IMAGE         Container image (default: $CHATMAIL_IMAGE)
+      --inactive-user-days DAYS
+                            Account retention without login (default: 365 days)
       --no-daocloud         Disable DaoCloud image acceleration
       --no-start            Prepare and pull without starting Chatmail
       --no-extract          Do not save the generated nginx configuration
@@ -87,6 +91,7 @@ while (($#)); do
     --ip) MOCK_IP=${2:?missing value for $1}; shift 2 ;;
     --install-dir) INSTALL_DIR=${2:?missing value for $1}; shift 2 ;;
     --image) CHATMAIL_IMAGE=${2:?missing value for $1}; shift 2 ;;
+    --inactive-user-days) INACTIVE_USER_DAYS=${2:?missing value for $1}; INACTIVE_USER_DAYS_EXPLICIT=x; shift 2 ;;
     --no-daocloud) USE_DAOCLOUD=false; shift ;;
     --no-start) START_SERVICES=false; shift ;;
     --no-extract) EXTRACT_CONFIGS=false; shift ;;
@@ -99,6 +104,7 @@ while (($#)); do
   esac
 done
 
+[[ $INACTIVE_USER_DAYS =~ ^[1-9][0-9]{0,8}$ ]] || die "--inactive-user-days / INACTIVE_USER_DAYS must be an integer between 1 and 999999999"
 [[ -x $INSTALLER ]] || die "installer is missing or not executable: $INSTALLER"
 
 if [[ -z $MOCK_IP ]]; then
@@ -119,6 +125,7 @@ installer_args=(
 [[ $USE_DAOCLOUD == true ]] || installer_args+=(--no-daocloud)
 [[ $START_SERVICES == true ]] || installer_args+=(--no-start)
 [[ $EXTRACT_CONFIGS == true ]] || installer_args+=(--no-extract)
+[[ -z $INACTIVE_USER_DAYS_EXPLICIT ]] || installer_args+=(--inactive-user-days "$INACTIVE_USER_DAYS")
 
 cat <<EOF
 Starting experimental Chatmail IP-only deployment:
